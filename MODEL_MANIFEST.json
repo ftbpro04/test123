@@ -184,6 +184,66 @@
         "core",
         "ref2va"
       ]
+    },
+    {
+      "name": "minimax_h3_mt_video_vae_int8_convrot.safetensors",
+      "repo": "Kijai/MiniMax-H3-experimental",
+      "remote_path": "minimax_h3_mt_video_vae_int8_convrot.safetensors",
+      "local_dir": "vae",
+      "profiles": [
+        "full",
+        "core",
+        "ref2va",
+        "fl2va"
+      ],
+      "revision": "43680538b2fc75274b1852b41b1e9cc7956b5dfb",
+      "expected_size": 2811065896,
+      "sha256": "76b98fe3e0730541f18afbe38ebd698f06352e84f491acbadae1925674a8384b"
+    },
+    {
+      "name": "qwen3vl_32b_minimax_h3_learned_compact_w4w6int8.safetensors",
+      "repo": "LokkenJP/TenEros_Max_optimized_learned",
+      "remote_path": "text_encoder/Latest_learned/qwen3vl_32b_minimax_h3_learned_compact_w4w6int8.safetensors",
+      "local_dir": "text_encoders",
+      "profiles": [
+        "full",
+        "core",
+        "ref2va",
+        "fl2va"
+      ],
+      "revision": "b4c7a828e2dc413922bdb38e6adefe7b7f34e8ee",
+      "expected_size": 17150405906,
+      "sha256": "20481abffbdaf69714461eb9f04cb80fd56654958df498b2f755eab3b81b68c1"
+    },
+    {
+      "name": "10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_activation_learned_HQ.safetensors",
+      "repo": "LokkenJP/TenEros_Max_optimized_learned",
+      "remote_path": "10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_activation_learned_HQ.safetensors",
+      "local_dir": "diffusion_models",
+      "profiles": [
+        "full",
+        "core",
+        "ref2va",
+        "fl2va"
+      ],
+      "revision": "b4c7a828e2dc413922bdb38e6adefe7b7f34e8ee",
+      "expected_size": 17921431598,
+      "sha256": "ae7df01a3815df1feee23f4f3c70f786d3c0b564f12bf8a7d109831a38ca5fc8"
+    },
+    {
+      "name": "minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors",
+      "repo": "LBH-123-AI/Minimax_h3_latent_Upscaler",
+      "remote_path": "minimax_h3_latent_upscaler_3d_conv_v1/minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors",
+      "local_dir": "latent_upscale_models",
+      "profiles": [
+        "full",
+        "core",
+        "ref2va",
+        "fl2va"
+      ],
+      "revision": "85a0187096046badc0a71ab6bd6be182ab06c0f4",
+      "expected_size": 690592672,
+      "sha256": "043e5a48e161610ef6c3ea974645220354d06fa618abca15f76d084812eb55c2"
     }
   ]
 }

@@ -15,12 +15,14 @@ required = {'AILab_QwenVL_Advanced', 'PreviewAny', 'UNETLoader', 'CLIPLoader', '
             'PrimitiveFloat', 'PrimitiveStringMultiline', 'LoadImage', 'VAEDecode',
             'VAEDecodeAudio', 'CreateVideo', 'SaveVideo'}
 # Include backend nodes nested inside the supplied two-pass workflow's subgraphs.
-workflow = json.loads(Path('/opt/seed/workflows/H3-Turbo-2Pass-10Eros-Max-v1-INT8-HQ.json').read_text())
-subgraphs = workflow.get('definitions', {}).get('subgraphs', [])
-frontend_only = {'MarkdownNote', 'Mute / Bypass Relay (rgthree)', 'Mute / Bypass Repeater (rgthree)'}
-frontend_only.update(g['id'] for g in subgraphs)
-for graph in [workflow] + subgraphs:
-    required.update(n['type'] for n in graph['nodes'] if n['type'] not in frontend_only)
+for filename in ('H3-Turbo-2Pass-10Eros-Max-v1-INT8-HQ.json',
+                 'H3_Turbo_2Pass_ErosMax_v1_Ref_advanced_v1c.json'):
+    workflow = json.loads((Path('/opt/seed/workflows') / filename).read_text())
+    subgraphs = workflow.get('definitions', {}).get('subgraphs', [])
+    frontend_only = {'MarkdownNote', 'Mute / Bypass Relay (rgthree)', 'Mute / Bypass Repeater (rgthree)'}
+    frontend_only.update(g['id'] for g in subgraphs)
+    for graph in [workflow] + subgraphs:
+        required.update(n['type'] for n in graph['nodes'] if n['type'] not in frontend_only)
 with tempfile.TemporaryFile(mode='w+') as log:
     p = subprocess.Popen([sys.executable, 'main.py', '--cpu', '--listen', '127.0.0.1',
                           '--port', '18189', '--disable-auto-launch'], cwd=root, stdout=log, stderr=log)

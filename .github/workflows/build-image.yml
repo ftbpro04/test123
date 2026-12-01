@@ -57,4 +57,4 @@ jobs:
           push: true
           tags: |
             ghcr.io/${{ steps.owner.outputs.name }}/vast-minimax-h3:latest
-            ghcr.io/${{ steps.owner.outputs.name }}/vast-minimax-h3:h3-dashboard-logs-20261123
+            ghcr.io/${{ steps.owner.outputs.name }}/vast-minimax-h3:h3-advanced-ref-v1c-20261201

@@ -37,7 +37,7 @@ echo
 # Refresh core before attaching persistent folders. Never reset user data or nodes.
 # Fetch failures retain the installed version; dependency failures stop startup
 # rather than launching a mismatched core/environment.
-if [[ "${UPDATE_COMFYUI:-1}" =~ ^(1|true|yes|on)$ ]]; then
+if [[ "${UPDATE_COMFYUI:-0}" =~ ^(1|true|yes|on)$ ]]; then
   echo "[update] Fetching latest official ComfyUI..."
   if timeout 180 git -C "$COMFYUI_ROOT" fetch --depth=1 https://github.com/Comfy-Org/ComfyUI.git HEAD; then
     git -C "$COMFYUI_ROOT" checkout --detach FETCH_HEAD
@@ -69,10 +69,10 @@ rsync -a --ignore-existing /opt/seed/custom_nodes/ "$DATA_ROOT/custom_nodes/" ||
 
 # Upgrade the curated two-pass dependencies once per image version. Keep a full
 # backup of existing packs so local customizations can be recovered.
-upgrade_marker="$DATA_ROOT/.h3-twopass-nodes-20261122"
+upgrade_marker="$DATA_ROOT/.h3-advanced-nodes-20261201"
 if [[ ! -f "$upgrade_marker" ]]; then
-  backup_root="$DATA_ROOT/node-backups/twopass-20261122"
-  for pack in rgthree-comfy ComfyUI-KJNodes ComfyUI-H3-PowerLoraStack Comfyui_Minimax_h3_latent_Upscaler ComfyUI-Lokken-VideoTools ComfyUI_Nvidia_VFX_Nodes; do
+  backup_root="$DATA_ROOT/node-backups/advanced-20261201"
+  for pack in rgthree-comfy ComfyUI-KJNodes ComfyUI-H3-PowerLoraStack Comfyui_Minimax_h3_latent_Upscaler ComfyUI-Lokken-VideoTools ComfyUI_Nvidia_VFX_Nodes ComfyUI-MiniMaxH3Mod; do
     if [[ -d "$DATA_ROOT/custom_nodes/$pack" ]]; then
       mkdir -p "$backup_root"
       cp -a "$DATA_ROOT/custom_nodes/$pack" "$backup_root/$pack"
@@ -83,6 +83,8 @@ if [[ ! -f "$upgrade_marker" ]]; then
 fi
 
 python /usr/local/bin/configure_qwen.py "$DATA_ROOT/custom_nodes/ComfyUI-QwenVL-Mod"
+
+mkdir -p "$DATA_ROOT/models/refmods" "$DATA_ROOT/models/latent_upscale_models"
 
 # Seed starter workflows without overwriting user's versions.
 rsync -a --ignore-existing /opt/seed/workflows/ "$DATA_ROOT/user/default/workflows/" || true
