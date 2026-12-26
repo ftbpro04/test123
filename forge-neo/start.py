@@ -81,7 +81,7 @@ def storage():
     # Use the five tested, image-bundled revisions, never a mixture of old .py files.
     linkdir(APP/'extensions/sd-dynamic-prompts/wildcards',
             ROOT/'extensions/sd-dynamic-prompts/wildcards')
-    for name in ('INTERCHENGABLE','CAMERA ANGLE','COMPOSITION'):
+    for name in ('POSES','INTERCHANGE','EXTRA'):
         path = ROOT/'extensions/sd-dynamic-prompts/wildcards'/(name+'.txt')
         if not path.exists():
             path.touch(exist_ok=False)
