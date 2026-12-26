@@ -1,32 +1,37 @@
-name: Build Forge Neo Anima
+name: Forge Neo Anima v3
 on:
   push:
-    branches: [forge-neo-anima]
-    paths: ['forge-neo/**', '.github/workflows/build-forge-neo.yml']
+    branches: [forge-neo-anima-v3]
+    paths: ['forge-neo/**']
   workflow_dispatch:
 permissions:
   contents: read
   packages: write
+concurrency:
+  group: forge-neo-v3
+  cancel-in-progress: true
 jobs:
-  build:
+  release:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      IMAGE: ghcr.io/ftbpro04/vast-forge-neo:anima-v3
     steps:
       - uses: actions/checkout@v4
-      - name: Free runner disk
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo apt-get clean
-      - uses: docker/setup-buildx-action@v3
+        with:
+          persist-credentials: false
+      - name: Test download and recovery logic
+        run: python3 -m unittest discover -s forge-neo -v
+      - name: Make space for CUDA
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: forge-neo
-          push: true
-          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/vast-forge-neo:anima-v2
-            ghcr.io/${{ github.repository_owner }}/vast-forge-neo:anima-wildcards-20261126
+      - name: Build v3
+        run: docker build --label org.opencontainers.image.revision="$GITHUB_SHA" -t "$IMAGE" forge-neo
+      - name: Boot Forge, dashboard and Jupyter on CPU
+        run: docker run --rm --entrypoint python "$IMAGE" /opt/template/smoke.py
+      - name: Publish only v3
+        run: docker push "$IMAGE"
