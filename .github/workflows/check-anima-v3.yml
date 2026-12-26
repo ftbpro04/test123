@@ -1,13 +1,60 @@
-name: Verify Vast Anima v3 pull
-on: workflow_dispatch
+name: Forge Neo Anima public launch test
+on:
+  workflow_dispatch:
+  push:
+    branches: [forge-neo-anima-v3]
+    paths: ['.github/workflows/check-anima-v3.yml']
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IMAGE: ghcr.io/ftbpro04/vast-forge-neo:anima-v3.1-amd64
     steps:
-      - name: Check the public release tags without modifying them
+      - name: Check public linux amd64 metadata
         run: |
-          for tag in anima-v3.1-amd64 anima-v3-amd64 anima-v3; do
-            docker manifest inspect "ghcr.io/ftbpro04/vast-forge-neo:$tag" >/dev/null
+          docker manifest inspect "$IMAGE" | jq '{mediaType, bytes:([.layers[].size]|add), config}'
+          df -h /
+      - name: Make space for CUDA and pull without authentication
+        run: |
+          for dir in /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; do
+            sudo rm -rf "$dir" &
+          done
+          sleep 5
+          docker pull "$IMAGE"
+          wait
+          docker inspect --format '{{.Architecture}} {{.Os}} {{.Size}} {{json .Config.Entrypoint}}' "$IMAGE"
+      - name: Exercise production entrypoint without external downloads
+        run: |
+          docker run -d --network none --name production -e PUBLIC_IPADDR=192.0.2.1 -e VAST_TCP_PORT_18080=43210 "$IMAGE"
+          trap 'docker logs production 2>&1 | sed -E "s@https?://[^ ]+@REDACTED@g"; docker rm -f production' EXIT
+          for i in {1..35}; do
+            if docker exec production test -s /workspace/logs/neo-model-status.json && docker exec production test -s /tmp/neo-v3/link; then
+              docker exec production python -c 'import json,pathlib; p=pathlib.Path; assert p("/tmp/neo-v3/link").read_text().startswith("https://192.0.2.1:43210/open/"); assert len(json.loads(p("/workspace/logs/neo-model-status.json").read_text())["models"])==9;print("Production entrypoint active. Nine download tasks registered.")'
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Run default entrypoint with CPU mode and a mapped HTTPS port
+        run: |
+          docker run -d --name neo -p 127.0.0.1:18080:18080 -e PUBLIC_IPADDR=127.0.0.1 -e VAST_TCP_PORT_18080=18080 -e NEO_CPU_SMOKE=1 --tmpfs /workspace:rw,size=1g "$IMAGE"
+          trap 'docker logs neo 2>&1 | sed -E "s@https?://[^ ]+@REDACTED@g"; docker rm -f neo' EXIT
+          for boot in 1 2; do
+            if [ "$boot" = 2 ]; then docker restart neo; fi
+            rm -f cookie
+            for i in {1..120}; do
+              if docker exec neo test -s /tmp/neo-v3/link; then
+                link=$(docker exec neo cat /tmp/neo-v3/link)
+                if curl -kfsL -c cookie -b cookie "$link" >/dev/null && curl -kfs -b cookie https://127.0.0.1:18080/_neo/api/status | jq -e '.services.jupyter and .services.comfy' >/dev/null; then
+                  break
+                fi
+              fi
+              sleep 2
+            done
+            curl -kfs -b cookie https://127.0.0.1:18080/jupyter/api/status | jq -e 'has("kernels")'
+            curl -kfs -b cookie https://127.0.0.1:18080/config | jq -e '.components | length > 0'
+            echo "Boot $boot OK through the public image entrypoint"
           done
