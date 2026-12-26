@@ -42,8 +42,15 @@ jobs:
           jq '{mediaType,config,bytes:([.layers[].size]|add)}' single.json
       - name: Pull all layers from a clean Docker client and check the entrypoint
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          for dir in /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; do sudo rm -rf "$dir" & done
+          wait
           export DOCKER_CONFIG=$(mktemp -d)
           docker pull "$IMAGE:$NEW_TAG"
           docker inspect --format '{{.Architecture}} {{.Os}} {{.Id}} {{json .Config.Entrypoint}}' "$IMAGE:$NEW_TAG"
-          test "$(docker inspect --format '{{.Id}}' "$IMAGE:$NEW_TAG")" = "$(jq -r .config.digest single.json)"
+          docker pull --platform linux/amd64 "$IMAGE:anima-v3"
+          for tag in "$NEW_TAG" anima-v3; do
+            docker image inspect "$IMAGE:$tag" | jq -e '.[0] | .Architecture=="amd64" and .Os=="linux" and .Config.Entrypoint[-1]=="/opt/template/start.py"'
+            docker image inspect "$IMAGE:$tag" | jq -S '.[0] | {RootFS, Config}' > "$tag.inspect"
+          done
+          diff -q "$NEW_TAG.inspect" anima-v3.inspect
+          echo 'Verified public pull, architecture, identical root filesystem, configuration and entrypoint.'
