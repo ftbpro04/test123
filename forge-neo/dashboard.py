@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import ast
 import re
-import base64
-import hmac
 import json
 import os
 import shutil
@@ -24,8 +21,8 @@ WEBUI_PORT = int(os.getenv("WEBUI_PORT", "7860"))
 JUPYTER_PORT = int(os.getenv("JUPYTER_PORT", "8888"))
 DASHBOARD_PORT = int(os.getenv("DASHBOARD_PORT", "18080"))
 PROFILE = "Anima Turbo"
-BASE_IMAGE = os.getenv("NEO_BASE_IMAGE", "ghcr.io/ftbpro04/vast-forge-neo:anima-v2")
-DASHBOARD_PASSWORD = os.getenv("DASHBOARD_PASSWORD", "")
+BASE_IMAGE = os.getenv("NEO_BASE_IMAGE", "ghcr.io/ftbpro04/vast-forge-neo:anima-v3")
+
 
 LOG_FILES = {
     "models": LOG_DIR / "neo-model-download.log",
@@ -55,7 +52,7 @@ HTML = r'''<!doctype html>
   <div class="grid">
     <section class="card launch">
       <div class="title">Launch apps</div>
-      <div class="muted">The buttons automatically use the public ports assigned by Vast for this instance.</div>
+      <div class="muted">Both apps open here when ready.</div><div class="muted" id="startup" style="margin-top:8px">Checking Forge…</div>
       <div class="btns">
         <a id="comfyBtn" class="btn disabled" href="#" target="_blank" rel="noopener">Open Forge Neo</a>
         <a id="jupyterBtn" class="btn secondary disabled" href="#" target="_blank" rel="noopener">Open JupyterLab</a>
@@ -81,7 +78,9 @@ HTML = r'''<!doctype html>
 
     <section class="card logs">
       <div class="title">Live logs</div>
-      <button class="tab" id="copyLogs">Copy all logs</button>
+      <button class="tab" id="retry">Retry downloads</button>
+      <button class="tab" id="restart">Restart Forge</button>
+      <button class="tab" id="copyLogs">Copy recent logs</button>
       <span id="copyStatus" class="tiny"></span>
       <pre id="logBox" class="log">Loading…</pre>
     </section>
@@ -110,7 +109,7 @@ function renderModels(m){
     const n=['present','downloaded','ready'].includes(st)?Number(x.size_bytes||0):Math.min(Number(x.downloaded_bytes||0),Number(x.size_bytes||0));
     return a+n;
   },0);
-  const pct=totalBytes>0?Math.min(100,Math.round(doneBytes/totalBytes*100)):(rows.length?Math.round(ready/rows.length*100):0);
+  const pct=rows.length?Math.round(ready/rows.length*100):0;
   const bytesText=totalBytes>0?` · ${(doneBytes/1024/1024/1024).toFixed(1)} / ${(totalBytes/1024/1024/1024).toFixed(1)} GB`:'';
   $('modelSummary').textContent=rows.length?`${ready} of ${rows.length} models ready${bytesText}`:'Waiting for model status…';
   $('modelPct').textContent=pct+'%'; $('modelBar').style.width=pct+'%';
@@ -133,7 +132,7 @@ function renderModels(m){
 }
 async function status(){
   try{
-    const r=await fetch('/api/status',{cache:'no-store'}); const s=await r.json();
+    const r=await fetch('/_neo/api/status',{cache:'no-store'}); const s=await r.json();
     $('profile').textContent=s.profile||'—';
     const rt=s.runtime||{};
     $('instance').textContent=(rt.torch||rt.cuda)?`Torch ${rt.torch||'—'} · CUDA ${rt.cuda||'—'}`:(s.instance||'Vast instance');
@@ -143,23 +142,21 @@ async function status(){
     setSvc('jupyter',s.services.jupyter,s.services.jupyter?'ready':'starting / unavailable');
     $('downloadDot').className='svc-dot '+(s.services.downloader?'ok':(s.models.complete?'ok':'bad'));
     $('downloadState').textContent=s.models.complete?'complete':(s.services.downloader?'running':'not running');
-    const host=s.public_host||window.location.hostname;
-    const comfy=extUrl(host,s.public_ports.comfy,'/');
-    const jupPath=s.jupyter_token?`/lab?token=${encodeURIComponent(s.jupyter_token)}`:'/lab';
-    const jupyter=extUrl(host,s.public_ports.jupyter,jupPath);
-    if(comfy){$('comfyBtn').href=comfy;$('comfyBtn').classList.remove('disabled')}
-    if(jupyter){$('jupyterBtn').href=jupyter;$('jupyterBtn').classList.remove('disabled')}
+    for(const [id,link,ready] of [['comfyBtn','/',s.services.comfy],['jupyterBtn','/jupyter/lab',s.services.jupyter]]){
+      $(id).href=ready?link:'#'; $(id).classList.toggle('disabled',!ready);
+    }
+    $('startup').textContent=s.startup;
     renderModels(s.models);
     const allGood=s.services.comfy && s.services.jupyter && (s.models.complete || s.services.downloader);
     $('overallDot').className='dot '+(allGood?'ok':''); $('overallText').textContent=s.models.models.some(x=>x.status==='error')?(s.services.comfy?'Running · model download errors':'Model download errors'):s.models.complete&&s.services.comfy?'Ready':'Starting / downloading';
   }catch(e){$('overallDot').className='dot bad';$('overallText').textContent='Dashboard API error'}
 }
 async function logs(){
-  try{const box=$('logBox');const nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<80;const r=await fetch('/api/log?name=all&lines=260',{cache:'no-store'});const d=await r.json();box.textContent=d.text||'(no log output yet)';if(nearBottom)box.scrollTop=box.scrollHeight}catch(e){}
+  try{const box=$('logBox');const nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<80;const r=await fetch('/_neo/api/log?name=all&lines=260',{cache:'no-store'});const d=await r.json();box.textContent=d.text||'(no log output yet)';if(nearBottom)box.scrollTop=box.scrollHeight}catch(e){}
 }
 $('copyLogs').addEventListener('click',async()=>{
   try {
-    const r=await fetch('/api/log?name=all&full=1',{cache:'no-store'});
+    const r=await fetch('/_neo/api/log?name=all&full=1',{cache:'no-store'});
     if(!r.ok) throw new Error('Log request failed');
     const d=await r.json();
     if(navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(d.text);
@@ -167,9 +164,14 @@ $('copyLogs').addEventListener('click',async()=>{
       const t=document.createElement('textarea');t.value=d.text;document.body.appendChild(t);t.select();
       const ok=document.execCommand('copy');t.remove();if(!ok)throw new Error('Clipboard blocked');
     }
-    $('copyStatus').textContent='All logs copied';
+    $('copyStatus').textContent='Recent logs copied';
   } catch(e){$('copyStatus').textContent='Copy failed: '+e.message;}
 });
+for(const cmd of ['retry','restart']) $(cmd).onclick=async()=>{
+ if(cmd==='restart'&&!confirm('Restart Forge? This stops any active generation.')) return;
+ const res=await fetch('/_neo/'+cmd,{method:'POST',headers:{'X-Neo':'1'}});
+ $('copyStatus').textContent=res.ok?'Request queued':'Request failed';
+};
 status();logs();setInterval(status,1500);setInterval(logs,1500);
 </script>
 </body></html>'''
@@ -213,12 +215,8 @@ def gpu_info() -> dict | None:
         return None
 
 
-def runtime_info() -> dict:
-    try:
-        import torch
-        return {"torch": str(torch.__version__), "cuda": str(torch.version.cuda or "unknown")}
-    except Exception as exc:
-        return {"torch": "unknown", "cuda": "unknown", "error": str(exc)}
+def runtime_info():
+    return {"torch": "2.10.0", "cuda": "13.0"}
 
 
 def _dir_size_bytes(root: Path) -> int:
@@ -243,7 +241,7 @@ def disk_info() -> dict:
     try:
         d = shutil.disk_usage(WORKSPACE)
         now_ts = time.time()
-        if now_ts - _disk_cache["at"] > 10:
+        if now_ts - _disk_cache["at"] > 120:
             _disk_cache["data_used_bytes"] = _dir_size_bytes(PERSIST_ROOT)
             _disk_cache["at"] = now_ts
         mb = 1024 * 1024
@@ -264,19 +262,8 @@ def load_model_status() -> dict:
     except Exception:
         pass
     rows = data.get("models") or []
-    # Read the manifest without importing downloader dependencies or starting downloads.
-    try:
-        tree = ast.parse(Path(__file__).with_name('download_models.py').read_text())
-        specs = []
-        for n in tree.body:
-            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'SPECS' for t in n.targets):
-                specs = ast.literal_eval(n.value)
-            elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name) and n.target.id == 'SPECS':
-                specs += ast.literal_eval(n.value)
-        if not rows:
-            rows = [dict(name=x['name'], status='queued') for x in specs]
-    except Exception:
-        pass
+    if not rows:
+        rows = [dict(name=x["name"],status="queued") for x in json.loads(Path(__file__).with_name("models.json").read_text())]
     ready = sum(1 for r in rows if str(r.get("status", "")).lower() in {"present", "downloaded", "ready"})
     complete = bool(rows) and ready == len(rows) and not any(str(r.get("status", "")).lower() == "error" for r in rows)
     return {"profile": PROFILE, "models": rows, "ready": ready, "total": len(rows), "complete": complete}
@@ -300,73 +287,26 @@ def combined_logs(full=False, lines=260):
     sections = []
     for name, path in LOG_FILES.items():
         try:
-            content = path.read_text(errors='replace') if full else tail(path, lines)
+            content = tail(path, 12000, 2**20) if full else tail(path, lines)
         except OSError:
             content = ''
         sections.append('===== '+name.upper()+' =====\n'+(content or '(no output yet)'))
     text = '\n\n'.join(sections)
     text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text)
-    for secret in [DASHBOARD_PASSWORD, read_token(), os.getenv('CIVITAI_API_KEY',''), os.getenv('HF_TOKEN','')]:
+    for secret in [os.getenv('CIVITAI_TOKEN',''), os.getenv('CIVITAI_API_KEY',''), os.getenv('HF_TOKEN','')]:
         if secret:
             text = text.replace(secret, '[REDACTED]')
+    text = re.sub(r'https?://[^\s]+\?[^\s]+', '[private URL]', text)
     text = re.sub(r'([?&](?:token|api_key)=)[^\s&]+', r'\1[REDACTED]', text, flags=re.I)
     return text
-
-
-def public_port(internal: int) -> int | None:
-    value = os.getenv(f"VAST_TCP_PORT_{internal}")
-    try:
-        return int(value) if value else None
-    except ValueError:
-        return None
-
-
-def public_host() -> str:
-    return (
-        os.getenv("PUBLIC_IPADDR")
-        or os.getenv("VAST_IPADDR")
-        or os.getenv("VAST_PUBLIC_IP")
-        or ""
-    )
-
-
-def read_token() -> str:
-    for path in [WORKSPACE / ".jupyter_token", Path("/root/.jupyter_token")]:
-        try:
-            token = path.read_text().strip()
-            if token:
-                return token
-        except Exception:
-            pass
-    return os.getenv("JUPYTER_TOKEN", "")
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "NEODashboard/1.0"
 
-    def authorized(self) -> bool:
-        if not DASHBOARD_PASSWORD:
-            return True
-        header = self.headers.get("Authorization", "")
-        if not header.startswith("Basic "):
-            return False
-        try:
-            decoded = base64.b64decode(header.split(" ", 1)[1]).decode("utf-8")
-            user, password = decoded.split(":", 1)
-            return hmac.compare_digest(user, "neo") and hmac.compare_digest(password, DASHBOARD_PASSWORD)
-        except Exception:
-            return False
-
-    def require_auth(self) -> None:
-        self.send_response(HTTPStatus.UNAUTHORIZED)
-        self.send_header("WWW-Authenticate", 'Basic realm="Forge Neo Dashboard"')
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
     def log_message(self, fmt: str, *args) -> None:
-        if "/api/" not in str(args):
-            print(f"[dashboard] {self.address_string()} - {fmt % args}", flush=True)
-
+        pass
+        
     def send_json(self, obj, status=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -376,11 +316,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        if self.headers.get('X-Neo') != '1' or self.path not in ('/retry','/restart'):
+            return self.send_json({},403)
+        (LOG_DIR / (self.path[1:]+'.request')).touch()
+        self.send_json({'ok':True})
+
     def do_GET(self):
         parsed = urlparse(self.path)
-        if parsed.path != "/api/health" and not self.authorized():
-            self.require_auth()
-            return
         if parsed.path == "/":
             body = HTML.encode("utf-8")
             self.send_response(HTTPStatus.OK)
@@ -408,13 +351,7 @@ class Handler(BaseHTTPRequestHandler):
                     "downloader": pid_alive(LOG_DIR / "neo-model-download.pid"),
                 },
                 "models": models,
-                "public_ports": {
-                    "dashboard": public_port(DASHBOARD_PORT),
-                    "comfy": public_port(WEBUI_PORT),
-                    "jupyter": public_port(JUPYTER_PORT),
-                },
-                "public_host": public_host(),
-                "jupyter_token": read_token(),
+                "startup": tail(LOG_DIR / "startup.txt",1) or "Starting",
             })
             return
         if parsed.path == "/api/log":
@@ -427,19 +364,12 @@ class Handler(BaseHTTPRequestHandler):
             if name == 'all':
                 self.send_json({'name':'all', 'text':combined_logs((q.get('full') or ['0'])[0]=='1', lines)})
                 return
-            if name not in LOG_FILES:
-                self.send_json({"error": "unknown log"}, 404)
-                return
-            self.send_json({"name": name, "text": tail(LOG_FILES[name], lines)})
-            return
         self.send_json({"error": "not found"}, 404)
 
 
 def main() -> int:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    server = ThreadingHTTPServer(("0.0.0.0", DASHBOARD_PORT), Handler)
-    print(f"[dashboard] Forge Neo control panel listening on 0.0.0.0:{DASHBOARD_PORT}", flush=True)
-    print(f"[dashboard] Vast public mapping env: VAST_TCP_PORT_{DASHBOARD_PORT}={os.getenv(f'VAST_TCP_PORT_{DASHBOARD_PORT}', '')}", flush=True)
+    server = ThreadingHTTPServer(("127.0.0.1", 18081), Handler)
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:

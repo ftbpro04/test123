@@ -1,0 +1,257 @@
+"""Supervise the independent services. Only the HTTPS gateway binds externally."""
+import ast
+import json
+import os
+import secrets
+import shutil
+import signal
+import socket
+import subprocess as sp
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+APP = Path('/opt/forge-neo')
+WORK = Path(os.getenv('WORKSPACE', '/workspace'))
+ROOT = Path(os.getenv('NEO_PERSIST_ROOT', WORK/'neo-data'))
+LOG = WORK/'logs'
+RUN = Path('/tmp/neo-v3')
+TEST = os.getenv('NEO_CPU_SMOKE') == '1'
+PY = sys.executable
+stopping = False
+services = {}
+
+
+def save(path, obj):
+    tmp = path.with_suffix('.new')
+    tmp.write_text(json.dumps(obj, indent=2))
+    tmp.replace(path)
+
+
+def read(path):
+    try:
+        obj = json.loads(path.read_text())
+        if isinstance(obj, dict):
+            return obj
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def note(msg):
+    print('Forge:', msg, flush=True)
+    (LOG/'startup.txt').write_text(msg)
+
+
+def gateway(token):
+    RUN.mkdir(mode=0o700, exist_ok=True)
+    ip = os.getenv('PUBLIC_IPADDR') or os.getenv('VAST_IPADDR') or '127.0.0.1'
+    port = os.getenv('VAST_TCP_PORT_18080') or '18080'
+    link = secrets.token_hex(32)
+    conf = (HERE/'gateway.conf').read_text().replace('@JUPYTER@',token).replace('@LINK@', link).replace(
+        '@COOKIE@', secrets.token_hex(32)).replace('@ID@', secrets.token_hex(5))
+    (RUN/'nginx.conf').write_text(conf)
+    sp.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','90',
+            '-subj','/CN=Neo','-addext','subjectAltName=IP:'+ip,
+            '-keyout',str(RUN/'key.pem'),'-out',str(RUN/'cert.pem')],
+           check=True, stderr=sp.DEVNULL)
+    url = f'https://{ip}:{port}/open/{link}'
+    (RUN/'link').write_text(url)
+    sp.run(['openssl','x509','-in',str(RUN/'cert.pem'),'-noout','-fingerprint','-sha256'],check=True)
+    print('Private dashboard (do not share logs):', url if not TEST else '[test]', flush=True)
+
+
+def linkdir(path, target):
+    target.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink() and path.resolve() == target.resolve():
+        return
+    if path.is_symlink():
+        path.unlink()
+    elif path.exists():
+        sp.run(['rsync','-a','--ignore-existing',str(path)+'/',str(target)+'/'],check=True)
+        # Keep the image's original tree for recovery on an interrupted first boot.
+        path.rename(path.with_name(path.name+'.image-'+secrets.token_hex(3)))
+    path.symlink_to(target, target_is_directory=True)
+
+
+def storage():
+    for name in ('models','outputs'):
+        linkdir(APP/name,ROOT/name)
+    # Use the five tested, image-bundled revisions, never a mixture of old .py files.
+    linkdir(APP/'extensions/sd-dynamic-prompts/wildcards',
+            ROOT/'extensions/sd-dynamic-prompts/wildcards')
+    for name in ('INTERCHENGABLE','CAMERA ANGLE','COMPOSITION'):
+        path = ROOT/'extensions/sd-dynamic-prompts/wildcards'/(name+'.txt')
+        if not path.exists():
+            path.touch(exist_ok=False)
+
+
+def configure(rows, clean=False):
+    tree = ast.parse((APP/'modules/launch_utils.py').read_text())
+    uid = next(ast.literal_eval(n.value) for n in tree.body
+               if getattr(getattr(n,'target',None),'id',None)=='VERSION_UID')
+    config, ui = ROOT/'config.json', ROOT/'ui-config.json'
+    settings = read(config)
+    if clean or (config.exists() and settings.get('VERSION_UID') != uid) or (
+            ui.exists() and not isinstance(safe_json(ui),dict)):
+        bak = ROOT/('settings-backup-'+str(time.time_ns()))
+        bak.mkdir()
+        for path in (config,ui):
+            if path.exists():
+                path.rename(bak/path.name)
+        print('Previous settings preserved in',bak,flush=True)
+        settings = {}
+    settings.update(VERSION_UID=uid)
+    settings.setdefault('forge_preset','anima')
+    good = [r for r in rows if r.get('status') in ('downloaded','present')]
+    ckpt = next((r['name'] for r in good if r.get('folder')=='Stable-diffusion'),None)
+    if ckpt and settings.get('sd_model_checkpoint') in (None,'','None'):
+        settings['sd_model_checkpoint'] = ckpt
+    modules = [str(APP/'models'/r['folder']/r['name']) for r in good if r.get('folder') in ('text_encoder','VAE')]
+    current = settings.get('forge_additional_modules') or []
+    if not current or all(Path(p).name in ('qwen_3_06b_base.safetensors','qwen_image_vae.safetensors') for p in current if isinstance(p,str)):
+        settings['forge_additional_modules'] = modules
+        settings['forge_additional_modules_anima'] = modules
+    save(config,settings)
+
+
+def safe_json(path):
+    try:
+        return json.loads(path.read_text())
+    except (ValueError,OSError):
+        return None
+
+
+def launch(name, cmd, log, cwd=HERE):
+    path = LOG/log
+    if path.exists() and path.stat().st_size > 16*1024*1024:
+        path.replace(path.with_suffix('.previous'))
+    env = os.environ.copy()
+    if name not in ('models','dashboard'):
+        for key in ('CIVITAI_TOKEN','CIVITAI_API_KEY','HF_TOKEN','CONTAINER_API_KEY','DASHBOARD_PASSWORD'):
+            env.pop(key,None)
+    with path.open('a') as out:
+        print(time.ctime(),name,'starting',file=out,flush=True)
+        proc = sp.Popen(cmd,cwd=cwd,env=env,stdin=sp.DEVNULL,stdout=out,stderr=sp.STDOUT)
+    services[name] = proc
+    return proc
+
+
+def online(port):
+    try:
+        with socket.create_connection(('127.0.0.1',port),timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def stop(proc):
+    if proc and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=8)
+        except sp.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def halt(*args):
+    global stopping
+    stopping = True
+
+
+def core_ready(rows):
+    ready = {r['folder'] for r in rows if r.get('status') in ('present','downloaded')}
+    return ready >= {'Stable-diffusion','VAE','text_encoder'}
+
+
+def main():
+    os.umask(0o077)
+    for d in (ROOT,LOG):
+        d.mkdir(parents=True, exist_ok=True)
+    for f in ('retry.request','restart.request','neo-model-status.json','neo-model-download.pid'):
+        (LOG/f).unlink(missing_ok=True)
+    token = secrets.token_urlsafe(32)
+    gateway(token)
+    # Jupyter runs only on loopback, behind the private session gateway.
+    save(RUN/'lab.json',{'IdentityProvider':{'token':token},
+        'ServerApp':{'ip':'127.0.0.1','port':8888,'port_retries':0,'allow_root':True,
+        'base_url':'/jupyter/','allow_remote_access':True,'open_browser':False,
+        'trust_xheaders':True,'root_dir':str(WORK)}})
+    basic = {
+        'gateway':(['nginx','-c',str(RUN/'nginx.conf'),'-g','daemon off;'],'gateway.log'),
+        'dashboard':([PY,'-u','dashboard.py'],'neo-dashboard.log'),
+        'lab':([PY,'-m','jupyterlab','--config='+str(RUN/'lab.json')],'jupyter.log')}
+    for k,args in basic.items():
+        launch(k,*args)
+    storage()
+    note('Preparing the Anima checkpoint, encoder and VAE')
+    retry = not TEST
+    started = time.monotonic()
+    attempts = 0
+    after = started
+    was_up = False
+    next_check = {}
+    while not stopping:
+        now = time.monotonic()
+        for k,args in basic.items():
+            if services[k].poll() is not None and now>=next_check.get(k,0):
+                print(k,'exited. Retrying. See',args[1], flush=True)
+                launch(k,*args)
+                next_check[k]=now+10
+        if (LOG/'retry.request').exists():
+            (LOG/'retry.request').unlink()
+            retry = True
+        if retry and 'models' not in services:
+            launch('models',[PY,'-u','download_models.py'],'neo-model-download.log')
+            retry = False
+        if 'models' in services and services['models'].poll() is not None:
+            code = services.pop('models').returncode
+            (LOG/'neo-model-download.pid').unlink(missing_ok=True)
+            print('Model pass finished, exit',code,flush=True)
+        rows = read(LOG/'neo-model-status.json').get('models',[])
+        if (LOG/'restart.request').exists():
+            (LOG/'restart.request').unlink()
+            stop(services.pop('forge',None))
+            was_up,attempts,after = False,0,now
+        proc = services.get('forge')
+        if proc:
+            up = online(7860)
+            if up and not was_up:
+                note('Forge online'+(' in recovery mode (extensions paused)' if attempts>=3 else ''))
+                was_up=True
+            if not was_up and now-spawned>420:
+                note('Startup timed out')
+                stop(proc)
+            if proc.poll() is not None:
+                services.pop('forge')
+                if was_up and now-spawned>180:
+                    attempts=0
+                was_up=False
+                attempts+=1
+                after=now+min(20,attempts*3)
+                note(f'Forge exited ({proc.returncode}). '+('Retrying…' if attempts<4 else 'Check logs and click Restart Forge.'))
+        elif attempts<4 and now>=after and (core_ready(rows) or 'models' not in services or now-started>180):
+            configure(rows, clean=attempts==2)
+            cmd=[PY,'-u','launch.py','--server-name','127.0.0.1','--port','7860',
+                 '--skip-prepare-environment','--skip-install','--ui-settings-file',str(ROOT/'config.json'),
+                 '--ui-config-file',str(ROOT/'ui-config.json')]
+            if TEST:
+                cmd.append('--cpu')
+            if attempts>=3:
+                cmd.append('--disable-extra-extensions')
+            note('Launching Forge'+(' in recovery mode' if attempts>=3 else ''))
+            launch('forge',cmd,'neo-container.log',APP)
+            spawned=now
+        time.sleep(1)
+
+
+if __name__=='__main__':
+    signal.signal(signal.SIGINT,halt)
+    signal.signal(signal.SIGTERM,halt)
+    try:
+        main()
+    finally:
+        for p in services.values():
+            stop(p)

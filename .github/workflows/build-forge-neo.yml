@@ -34,4 +34,5 @@ jobs:
       - name: Boot Forge, dashboard and Jupyter on CPU
         run: docker run --rm --entrypoint python "$IMAGE" /opt/template/smoke.py
       - name: Publish only v3
+        if: "!contains(github.event.head_commit.message, '[test only]')"
         run: docker push "$IMAGE"
