@@ -91,10 +91,6 @@ HTML = r'''<!doctype html>
 
 const $=id=>document.getElementById(id);
 const fmtGB=n=>Number.isFinite(n)?(n/1024).toFixed(1)+' GB':'—';
-function extUrl(host,publicPort,path=''){
-  if(!publicPort) return null;
-  return `http://${host||window.location.hostname}:${publicPort}${path}`;
-}
 function setSvc(name,up,text){
   $(name+'Dot').className='svc-dot '+(up?'ok':'bad');
   $(name+'State').textContent=text;
@@ -147,8 +143,8 @@ async function status(){
     }
     $('startup').textContent=s.startup;
     renderModels(s.models);
-    const allGood=s.services.comfy && s.services.jupyter && (s.models.complete || s.services.downloader);
-    $('overallDot').className='dot '+(allGood?'ok':''); $('overallText').textContent=s.models.models.some(x=>x.status==='error')?(s.services.comfy?'Running · model download errors':'Model download errors'):s.models.complete&&s.services.comfy?'Ready':'Starting / downloading';
+    const allGood=s.services.comfy && s.services.jupyter && s.models.complete;
+    $('overallDot').className='dot '+(allGood?'ok':''); $('overallText').textContent=s.models.models.some(x=>x.status==='error')?(s.services.comfy?'Running · model download errors':'Model download errors'):allGood?'Ready':'Starting / downloading';
   }catch(e){$('overallDot').className='dot bad';$('overallText').textContent='Dashboard API error'}
 }
 async function logs(){

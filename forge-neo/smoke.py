@@ -34,6 +34,13 @@ try:
                     time.sleep(6)
                     assert client.get(base+'/config',timeout=15).json()['components']
                     assert 'recovery mode' not in s['startup']
+                    output=(log/'neo-container.log').read_text(errors='replace')
+                    assert 'Failed reading extension data' not in output
+                    assert 'Error calling: /opt/forge-neo/extensions/' not in output
+                    assert '*** Error loading script:' not in output
+                    assert 'ad_checkpoint' in client.get(base+'/config',timeout=12).text
+                    for name in ('POSES','INTERCHANGE','EXTRA'):
+                        assert Path('/opt/forge-neo/extensions/sd-dynamic-prompts/wildcards',name+'.txt').read_bytes()==b''
                     print('HTTPS access control, Forge UI and Jupyter API passed')
                     break
                 print(f.status_code,j.status_code,flush=True)
@@ -50,4 +57,4 @@ finally:
         p=log/filename
         if p.exists():
             print(filename)
-            print('\n'.join(line for line in p.read_text(errors='replace').splitlines() if 'token' not in line.lower() and '/open/' not in line)[-6500:])
+            print('\n'.join(line for line in p.read_text(errors='replace').splitlines() if 'token' not in line.lower() and '/open/' not in line)[-19000:])

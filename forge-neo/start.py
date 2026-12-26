@@ -76,6 +76,7 @@ def linkdir(path, target):
 
 
 def storage():
+    linkdir(APP/'output',ROOT/'outputs')
     for name in ('models','outputs'):
         linkdir(APP/name,ROOT/name)
     # Use the five tested, image-bundled revisions, never a mixture of old .py files.
@@ -128,6 +129,8 @@ def launch(name, cmd, log, cwd=HERE):
     if path.exists() and path.stat().st_size > 16*1024*1024:
         path.replace(path.with_suffix('.previous'))
     env = os.environ.copy()
+    for key in ('COMMANDLINE_ARGS','GRADIO_AUTH','GRADIO_SERVER_NAME','GRADIO_SHARE','DASHBOARD_PASSWORD','CONTAINER_API_KEY'):
+        env.pop(key,None)
     if name not in ('models','dashboard'):
         for key in ('CIVITAI_TOKEN','CIVITAI_API_KEY','HF_TOKEN','CONTAINER_API_KEY','DASHBOARD_PASSWORD'):
             env.pop(key,None)
@@ -221,8 +224,10 @@ def main():
             if up and not was_up:
                 note('Forge online'+(' in recovery mode (extensions paused)' if attempts>=3 else ''))
                 was_up=True
-            if not was_up and now-spawned>420:
-                note('Startup timed out')
+            if up:
+                last_seen=now
+            if (not was_up and now-spawned>420) or (was_up and not up and now-last_seen>120):
+                note('Forge stopped responding')
                 stop(proc)
             if proc.poll() is not None:
                 services.pop('forge')

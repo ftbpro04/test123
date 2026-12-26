@@ -22,6 +22,9 @@ jobs:
           persist-credentials: false
       - name: Test download and recovery logic
         run: python3 -m unittest discover -s forge-neo -v
+      - name: Check public model endpoints without credentials
+        continue-on-error: true
+        run: NEO_PERSIST_ROOT="$RUNNER_TEMP/metadata-check" timeout 90 python3 -u forge-neo/check_sources.py
       - name: Make space for CUDA
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: docker/login-action@v3
@@ -36,3 +39,12 @@ jobs:
       - name: Publish only v3
         if: "!contains(github.event.head_commit.message, '[test only]')"
         run: docker push "$IMAGE"
+      - name: Verify public manifest from an anonymous client
+        if: "!contains(github.event.head_commit.message, '[test only]')"
+        run: |
+          config=$(mktemp -d)
+          for delay in 0 5 15; do
+            sleep "$delay"
+            DOCKER_CONFIG="$config" docker manifest inspect "$IMAGE" >/dev/null && exit 0
+          done
+          exit 1
