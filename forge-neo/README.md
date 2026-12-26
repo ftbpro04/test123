@@ -1,12 +1,16 @@
 # Forge Neo — Anima + Jupyter v3
 
+## V3.1 storage fix
+
+Use the explicit tag below to avoid cached v3 images. The build now stages the bundled directories before deployment. Startup creates links to your persistent files without renaming image directories. This fixes the Errno 18 crash on hosts with separate filesystems. An unrelated storage failure leaves the dashboard and Jupyter running so you can correct the mount and retry.
+
 ## Install on Vast
 
 The easiest upgrade is to **duplicate your v2 template** in My Templates. Keep it private. Change the following fields and keep your existing private `CIVITAI_API_KEY` variable. The Windows installer in this folder is an alternative if you prefer creating a new private template through the Vast API.
 
 | Field | Value |
 | --- | --- |
-| Image | `ghcr.io/ftbpro04/vast-forge-neo:anima-v3` |
+| Image | `ghcr.io/ftbpro04/vast-forge-neo:anima-v3.1-amd64` |
 | Launch | Docker ENTRYPOINT |
 | Docker port options | `-p 18080:18080` |
 | Command, on-start, arguments | Leave empty |

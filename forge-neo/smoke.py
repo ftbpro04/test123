@@ -10,6 +10,8 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 base='https://127.0.0.1:18080'
 run=Path('/tmp/neo-v3')
 log=Path('/workspace/logs')
+assert Path('/workspace').stat().st_dev != Path('/opt/forge-neo').stat().st_dev
+print('Testing separate workspace filesystem', flush=True)
 proc=subprocess.Popen([sys.executable,'-u','/opt/template/start.py'],env=dict(os.environ,NEO_CPU_SMOKE='1'))
 client=requests.Session()
 client.verify=False
@@ -41,6 +43,10 @@ try:
                     assert 'ad_checkpoint' in client.get(base+'/config',timeout=12).text
                     for name in ('POSES','INTERCHANGE','EXTRA'):
                         assert Path('/opt/forge-neo/extensions/sd-dynamic-prompts/wildcards',name+'.txt').read_bytes()==b''
+                    for rel in ('models','outputs','output','extensions/sd-dynamic-prompts/wildcards'):
+                        path=Path('/opt/forge-neo')/rel
+                        assert path.is_symlink() and path.resolve().is_relative_to('/workspace/neo-data'), path
+                    print('Separate storage links and blank wildcards passed')
                     print('HTTPS access control, Forge UI and Jupyter API passed')
                     break
                 print(f.status_code,j.status_code,flush=True)

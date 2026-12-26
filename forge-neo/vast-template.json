@@ -1,7 +1,7 @@
 {
   "name": "Forge Neo — Anima + Jupyter v3",
   "image": "ghcr.io/ftbpro04/vast-forge-neo",
-  "tag": "anima-v3",
+  "tag": "anima-v3.1-amd64",
   "env": "-p 18080:18080",
   "private": true,
   "runtype": "args",

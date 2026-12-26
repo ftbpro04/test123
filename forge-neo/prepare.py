@@ -16,3 +16,7 @@ s=ui.read_text()
 old='value=webui_info.checkpoints_list[0],'
 assert s.count(old)==1
 ui.write_text(s.replace(old,'value=webui_info.checkpoints_list[0] if webui_info.checkpoints_list else None,'))
+
+# This runs in docker build, with no /workspace volume or runtime files.
+from storage_layout import stage_image
+stage_image(Path('/opt/forge-neo'), Path('/opt/template/seed'))

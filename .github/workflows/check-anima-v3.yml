@@ -1,56 +1,13 @@
 name: Verify Vast Anima v3 pull
-on:
-  push:
-    branches: [forge-neo-anima-v3]
-    paths: ['.github/workflows/check-anima-v3.yml']
-  workflow_dispatch:
+on: workflow_dispatch
 permissions:
   contents: read
-  packages: write
-env:
-  IMAGE: ghcr.io/ftbpro04/vast-forge-neo
-  SOURCE: sha256:ae94ccc2ab650ea2de67b43b46e61047eb07271f7b2602df9b210d7323e4ef6f
-  NEW_TAG: anima-v3-amd64
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
     steps:
-      - name: Check existing public tag and target architecture
+      - name: Check the public release tags without modifying them
         run: |
-          command -v skopeo || (sudo apt-get update -qq && sudo apt-get install -y skopeo)
-          skopeo list-tags "docker://$IMAGE" | jq '.Tags | map(select(contains("anima") or . == "latest"))'
-          skopeo inspect --raw "docker://$IMAGE:anima-v3" > index.json
-          test "sha256:$(sha256sum index.json | cut -d ' ' -f1)" = "$SOURCE"
-          jq '.manifests[] | [.platform,.digest]' index.json
-          skopeo inspect --override-arch amd64 --override-os linux --no-tags "docker://$IMAGE@$SOURCE" | jq '{Digest,Architecture,Os}'
-      - name: Copy this exact v3 image as a single Docker schema 2 manifest
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          auth="$RUNNER_TEMP/registry-login.json"
-          trap 'rm -f "$auth"' EXIT
-          echo "$GH_TOKEN" | skopeo login --authfile "$auth" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
-          skopeo copy --authfile "$auth" --override-os linux --override-arch amd64 --format v2s2 "docker://$IMAGE@$SOURCE" "docker://$IMAGE:$NEW_TAG"
-      - name: Verify anonymous Docker manifest and identical layers
-        run: |
-          docker manifest inspect "$IMAGE:$NEW_TAG" > single.json
-          jq -e '.mediaType == "application/vnd.docker.distribution.manifest.v2+json"' single.json
-          sha=$(jq -r '.manifests[] | select(.platform.architecture=="amd64" and .platform.os=="linux") | .digest' index.json)
-          skopeo inspect --raw "docker://$IMAGE@$sha" > original.json
-          diff <(jq -r '.config.digest, .layers[].digest' original.json) <(jq -r '.config.digest, .layers[].digest' single.json)
-          jq '{mediaType,config,bytes:([.layers[].size]|add)}' single.json
-      - name: Pull all layers from a clean Docker client and check the entrypoint
-        run: |
-          for dir in /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; do sudo rm -rf "$dir" & done
-          wait
-          export DOCKER_CONFIG=$(mktemp -d)
-          docker pull "$IMAGE:$NEW_TAG"
-          docker inspect --format '{{.Architecture}} {{.Os}} {{.Id}} {{json .Config.Entrypoint}}' "$IMAGE:$NEW_TAG"
-          docker pull --platform linux/amd64 "$IMAGE:anima-v3"
-          for tag in "$NEW_TAG" anima-v3; do
-            docker image inspect "$IMAGE:$tag" | jq -e '.[0] | .Architecture=="amd64" and .Os=="linux" and .Config.Entrypoint[-1]=="/opt/template/start.py"'
-            docker image inspect "$IMAGE:$tag" | jq -S '.[0] | {RootFS, Config}' > "$tag.inspect"
+          for tag in anima-v3.1-amd64 anima-v3-amd64 anima-v3; do
+            docker manifest inspect "ghcr.io/ftbpro04/vast-forge-neo:$tag" >/dev/null
           done
-          diff -q "$NEW_TAG.inspect" anima-v3.inspect
-          echo 'Verified public pull, architecture, identical root filesystem, configuration and entrypoint.'

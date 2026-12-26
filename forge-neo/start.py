@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import shutil
+from storage_layout import attach
 import signal
 import socket
 import subprocess as sp
@@ -62,30 +63,8 @@ def gateway(token):
     print('Private dashboard (do not share logs):', url if not TEST else '[test]', flush=True)
 
 
-def linkdir(path, target):
-    target.mkdir(parents=True, exist_ok=True)
-    if path.is_symlink() and path.resolve() == target.resolve():
-        return
-    if path.is_symlink():
-        path.unlink()
-    elif path.exists():
-        sp.run(['rsync','-a','--ignore-existing',str(path)+'/',str(target)+'/'],check=True)
-        # Keep the image's original tree for recovery on an interrupted first boot.
-        path.rename(path.with_name(path.name+'.image-'+secrets.token_hex(3)))
-    path.symlink_to(target, target_is_directory=True)
-
-
 def storage():
-    linkdir(APP/'output',ROOT/'outputs')
-    for name in ('models','outputs'):
-        linkdir(APP/name,ROOT/name)
-    # Use the five tested, image-bundled revisions, never a mixture of old .py files.
-    linkdir(APP/'extensions/sd-dynamic-prompts/wildcards',
-            ROOT/'extensions/sd-dynamic-prompts/wildcards')
-    for name in ('POSES','INTERCHANGE','EXTRA'):
-        path = ROOT/'extensions/sd-dynamic-prompts/wildcards'/(name+'.txt')
-        if not path.exists():
-            path.touch(exist_ok=False)
+    attach(APP, ROOT, HERE / 'seed')
 
 
 def configure(rows, clean=False):
@@ -100,7 +79,7 @@ def configure(rows, clean=False):
         bak.mkdir()
         for path in (config,ui):
             if path.exists():
-                path.rename(bak/path.name)
+                shutil.move(str(path), str(bak/path.name))
         print('Previous settings preserved in',bak,flush=True)
         settings = {}
     settings.update(VERSION_UID=uid)
@@ -188,9 +167,9 @@ def main():
         'lab':([PY,'-m','jupyterlab','--config='+str(RUN/'lab.json')],'jupyter.log')}
     for k,args in basic.items():
         launch(k,*args)
-    storage()
-    note('Preparing the Anima checkpoint, encoder and VAE')
-    retry = not TEST
+    ready = False
+    retry = False
+    note('Preparing persistent storage')
     started = time.monotonic()
     attempts = 0
     after = started
@@ -203,6 +182,24 @@ def main():
                 print(k,'exited. Retrying. See',args[1], flush=True)
                 launch(k,*args)
                 next_check[k]=now+10
+        if not ready:
+            if 'storage' in next_check and not any((LOG/f).exists() for f in ('restart.request','retry.request')):
+                time.sleep(1)
+                continue
+            for f in ('restart.request','retry.request'):
+                (LOG/f).unlink(missing_ok=True)
+            try:
+                storage()
+            except (OSError,RuntimeError) as exc:
+                if TEST:
+                    raise
+                note(f'Storage setup failed: {exc}. Check the volume in Jupyter, then click Retry downloads.')
+                next_check['storage'] = now
+                continue
+            ready = True
+            retry = not TEST
+            started = now
+            note('Preparing the Anima checkpoint, encoder and VAE')
         if (LOG/'retry.request').exists():
             (LOG/'retry.request').unlink()
             retry = True

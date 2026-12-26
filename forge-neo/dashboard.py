@@ -21,7 +21,7 @@ WEBUI_PORT = int(os.getenv("WEBUI_PORT", "7860"))
 JUPYTER_PORT = int(os.getenv("JUPYTER_PORT", "8888"))
 DASHBOARD_PORT = int(os.getenv("DASHBOARD_PORT", "18080"))
 PROFILE = "Anima Turbo"
-BASE_IMAGE = os.getenv("NEO_BASE_IMAGE", "ghcr.io/ftbpro04/vast-forge-neo:anima-v3")
+BASE_IMAGE = os.getenv("NEO_BASE_IMAGE", "ghcr.io/ftbpro04/vast-forge-neo:anima-v3.1-amd64")
 
 
 LOG_FILES = {
