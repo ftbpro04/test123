@@ -1,6 +1,6 @@
-# Forge Neo — Anima + Jupyter v3.2
+# Forge Neo — Anima + Jupyter v3.2.1
 
-Vast pulls a smaller Ubuntu image with the dashboard and JupyterLab. The first boot downloads Forge, the five extensions and CUDA libraries from GHCR in resumable parts. The dashboard shows progress. Setup verifies every part with SHA-256 before unpacking. Restarting the same container reuses the installed runtime. A new container downloads it again. The runtime transfer happens while the instance is running and can incur GPU charges.
+Vast pulls the dashboard and JupyterLab in separate, smaller Docker layers. A retry only needs to fetch the affected layer. The first boot downloads Forge, the five extensions and CUDA libraries from GHCR in resumable parts. The dashboard shows progress. Setup verifies every part with SHA-256 before unpacking. Restarting the same container reuses the installed runtime. A new container downloads it again. The runtime transfer happens while the instance is running and can incur GPU charges.
 
 ## Create a private template
 
@@ -8,9 +8,9 @@ In [Vast Templates](https://console.vast.ai/templates/), click **+ New** or dupl
 
 | Field | Value |
 | --- | --- |
-| Name | Forge Neo — Anima + Jupyter v3.2 |
-| Image Path | `ghcr.io/ftbpro04/vast-forge-neo` |
-| Version Tag | `anima-v3.2-amd64` |
+| Name | Forge Neo — Anima + Jupyter v3.2.1 |
+| Image Path:Tag | `ghcr.io/ftbpro04/vast-forge-neo:anima-v3.2.1-amd64` |
+| Version Tag | `anima-v3.2.1-amd64` |
 | Launch mode | **Docker ENTRYPOINT** |
 | Docker Options | `-p 18080:18080` |
 | Arguments, on-start script, registry credentials | Leave blank |
@@ -19,7 +19,7 @@ In [Vast Templates](https://console.vast.ai/templates/), click **+ New** or dupl
 | Host | Linux x86-64, one NVIDIA GPU with at least 16 GB VRAM, CUDA maximum 13.0 or newer. 24 GB VRAM recommended |
 | Visibility | **Private** |
 
-If Vast shows a single image field, enter `ghcr.io/ftbpro04/vast-forge-neo:anima-v3.2-amd64` once. Keep ports 7860 and 8888 internal. Remove previous startup commands and password variables.
+Enter the tag only once. If the editor uses two separate fields, use `ghcr.io/ftbpro04/vast-forge-neo` for the image and `anima-v3.2.1-amd64` for the tag. Keep ports 7860 and 8888 internal. Remove previous startup commands and password variables.
 
 To reuse models, outputs and wildcard edits, keep your `/workspace` volume or back up `/workspace/neo-data`. Attach a writable volume to one active instance at a time.
 
@@ -56,7 +56,7 @@ In JupyterLab, open **neo-data → extensions → sd-dynamic-prompts → wildcar
 
 ## Troubleshooting
 
-- **Vast stays on Loading.** Vast is still preparing the image. Confirm the full v3.2 tag, 80 GB container disk and Docker ENTRYPOINT. No Forge code or model downloads run before the container starts.
+- **Vast stays on Loading.** Vast is still preparing the image. Confirm the full v3.2.1 tag, 80 GB container disk and Docker ENTRYPOINT. Repeated retries on a layer happen before Forge or CUDA can start. If they persist, try a different verified host with a faster internet connection. Changing a template only affects new instances.
 - **Setup paused.** Check the runtime log and space on the container disk, then click **Retry downloads**. Runtime parts and model downloads require access to GHCR, Hugging Face and Civitai.
 - **Missing models.** Wait for **9 of 9**. Click **Retry downloads** for temporary failures. Verified models are reused. Set `NEO_RECHECK=1` to verify again. Check access and keys for 401 or 403. A provider restriction can cause 451.
 - **Forge recovery.** Check `/workspace/logs` for driver or extension errors. Incompatible settings are backed up under `neo-data/settings-backup-*`. **Restart Forge** restores the full extension set after recovery mode and refreshes late downloads. It interrupts active generation.

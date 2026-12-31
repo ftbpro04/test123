@@ -49,15 +49,60 @@ class Runtime(unittest.TestCase):
         self.assertEqual(self.transfer().read_bytes(), DATA)
         self.assertFalse(self.partial.exists())
         initial, resumed = [call.args[0] for call in self.urlopen.call_args_list]
-        self.assertIsNone(initial.get_header('Range'))
-        self.assertEqual(resumed.get_header('Range'), 'bytes=7-')
+        self.assertEqual(initial.get_header('Range'), f'bytes=0-{len(DATA)-1}')
+        self.assertEqual(resumed.get_header('Range'), f'bytes=7-{len(DATA)-1}')
         self.assertEqual(resumed.unredirected_hdrs['Authorization'], 'Bearer private-token')
         self.assertNotIn('Authorization', resumed.headers)
+
+    def test_bounded_ranges_reuse_token_and_clip_last_request(self):
+        self.urlopen.side_effect = [response(b'{"token":"private-token"}'),
+            response(DATA[:8],0), response(DATA[8:16],8), response(DATA[16:],16)]
+        with patch.object(rt,'RANGE_BYTES',8):
+            self.assertEqual(rt.download(PART).read_bytes(), DATA)
+        calls = self.urlopen.call_args_list
+        self.assertEqual([call.args[0].get_header('Range') for call in calls],
+                         [None,'bytes=0-7','bytes=8-15',f'bytes=16-{len(DATA)-1}'])
+        self.assertTrue(all(0 < call.kwargs['timeout'] <= 30 for call in calls))
+
+    def test_timeout_during_range_resumes_from_last_written_byte(self):
+        stalled=response(DATA[8:16],8)
+        reads=iter([DATA[8:11],TimeoutError('read timeout')])
+        def read(count):
+            item=next(reads)
+            if isinstance(item,Exception):
+                raise item
+            return item
+        stalled.read=read
+        self.urlopen.side_effect = [response(b'{"token":"initial"}'),
+            response(DATA[:8],0),stalled,response(b'{"token":"refreshed"}'),
+            response(DATA[11:19],11),response(DATA[19:],19)]
+        with patch.object(rt,'RANGE_BYTES',8):
+            self.assertEqual(rt.download(PART).read_bytes(),DATA)
+        self.assertTrue(stalled.closed)
+        self.assertEqual(self.urlopen.call_args_list[4].args[0].get_header('Range'),'bytes=11-18')
+        self.assertFalse(self.partial.exists())
+
+    def test_first_request_range_rejected_falls_back_once(self):
+        self.urlopen.side_effect=[HTTPError('https://test.invalid/',416,'Range',{},None),response(DATA)]
+        self.assertEqual(self.transfer().read_bytes(),DATA)
+        self.assertIsNone(self.urlopen.call_args_list[1].args[0].get_header('Range'))
+
+    def test_wrong_range_end_or_total_is_rejected(self):
+        for header in ['bytes 0-9/21','bytes 0-7/99']:
+            with self.subTest(header=header),patch.object(rt,'RANGE_BYTES',8):
+                reply=response(DATA[:8],0)
+                reply.headers['Content-Range']=header
+                self.urlopen.return_value=reply
+                with self.assertRaisesRegex(rt.Issue,'Unexpected byte range'):
+                    self.transfer()
+                self.assertFalse(self.file.exists())
 
     def test_full_response_replaces_partial_if_range_ignored(self):
         self.partial.write_bytes(b'old prefix')
         self.urlopen.return_value = response(DATA)
-        self.assertEqual(self.transfer().read_bytes(), DATA)
+        with patch.object(rt,'RANGE_BYTES',4):
+            self.assertEqual(self.transfer().read_bytes(), DATA)
+        self.urlopen.assert_called_once()
         self.assertFalse(self.partial.exists())
 
     def test_rejected_or_invalid_range_discards_partial(self):

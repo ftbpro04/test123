@@ -1,7 +1,7 @@
 # Create one new private template. This does not rent or modify any instances.
 $ErrorActionPreference = "Stop"
 $body = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'vast-template.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($body.private -ne $true -or $body.runtype -ne 'args' -or $body.image -ne 'ghcr.io/ftbpro04/vast-forge-neo' -or $body.tag -ne 'anima-v3.2-amd64') { throw 'Unexpected template settings' }
+if ($body.private -ne $true -or $body.runtype -ne 'args' -or $body.image -ne 'ghcr.io/ftbpro04/vast-forge-neo' -or $body.tag -ne 'anima-v3.2.1-amd64') { throw 'Unexpected template settings' }
 function Read-LocalKey([string]$Prompt) {
     $secret = Read-Host -Prompt $Prompt -AsSecureString
     return [System.Net.NetworkCredential]::new('', $secret).Password.Trim()

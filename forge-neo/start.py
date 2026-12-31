@@ -153,7 +153,7 @@ def core_ready(rows):
 
 
 def main():
-    print('Anima v3.2 · starting dashboard and JupyterLab',flush=True)
+    print('Anima v3.2.1 · starting dashboard and JupyterLab',flush=True)
     os.umask(0o077)
     for d in (ROOT,LOG):
         d.mkdir(parents=True, exist_ok=True)

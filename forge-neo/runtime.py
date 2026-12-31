@@ -16,6 +16,8 @@ HERE=Path(__file__).resolve().parent
 REPO='ftbpro04/vast-forge-neo'
 TOKEN_URL='https://ghcr.io/token?service=ghcr.io&scope=repository:'+REPO+':pull'
 BLOBS='https://ghcr.io/v2/'+REPO+'/blobs/sha256:'
+RANGE_BYTES=16*1024**2
+IO_TIMEOUT=30
 CACHE=Path('/opt/neo-parts')
 MARK=Path('/opt/neo-runtime-ready')
 LOG=Path(os.environ.get('WORKSPACE','/workspace'))/'logs'
@@ -48,14 +50,14 @@ def show(i,done,force=False):
             last=time.monotonic()
 
 
-def get(url,token=None,offset=0):
-    req=Request(url,headers={'User-Agent':'ForgeNeo-Vast/3.2','Accept-Encoding':'identity'})
+def get(url,token=None,offset=0,end=None):
+    req=Request(url,headers={'User-Agent':'ForgeNeo-Vast/3.2.1','Accept-Encoding':'identity'})
     if token:
         # Signed object URLs must never receive the registry credential.
         req.add_unredirected_header('Authorization','Bearer '+token)
-    if offset:
-        req.add_header('Range','bytes='+str(offset)+'-')
-    return urlopen(req,timeout=45)
+    if end is not None:
+        req.add_header('Range',f'bytes={offset}-{end}')
+    return urlopen(req,timeout=IO_TIMEOUT)
 
 
 def correct(path,size,sha):
@@ -81,24 +83,37 @@ def transfer(i,size,sha,token=None):
     if not token:
         with get(TOKEN_URL) as r:
             token=json.load(r)['token']
-    try:
-        response=get(BLOBS+sha,token,offset)
-    except HTTPError as e:
-        if offset and e.code==416:
-            partial.unlink(missing_ok=True)
-        raise
-    with response as r:
-        if r.status==200:
-            offset=0
-        elif r.status!=206 or not r.headers.get('Content-Range','').startswith(f'bytes {offset}-'):
-            partial.unlink(missing_ok=True)
-            raise Issue('Unexpected byte range from registry')
-        with partial.open('ab' if offset else 'wb') as out:
-            while data:=r.read(1024*1024):
-                if out.tell()+len(data)>size:
-                    raise Issue('Unexpected registry file length')
-                out.write(data)
-                show(i,out.tell())
+    # Keep individual requests small even on a first download. The full blob
+    # digest is still mandatory before reusing a file or extracting anything.
+    while offset<size:
+        end=min(offset+RANGE_BYTES,size)-1
+        try:
+            response=get(BLOBS+sha,token,offset,end)
+        except HTTPError as e:
+            if e.code!=416:
+                raise
+            e.close()
+            if offset:
+                partial.unlink(missing_ok=True)
+                raise
+            # Some proxies reject even a valid initial range. Try one plain GET.
+            response=get(BLOBS+sha,token)
+        with response as r:
+            if r.status==200:
+                # Range ignored. Consume the response once, replacing any prefix.
+                offset,end=0,size-1
+            elif r.status!=206 or r.headers.get('Content-Range')!=f'bytes {offset}-{end}/{size}':
+                partial.unlink(missing_ok=True)
+                raise Issue('Unexpected byte range from registry')
+            with partial.open('ab' if offset else 'wb') as out:
+                while data:=r.read(1024*1024):
+                    if out.tell()+len(data)>end+1:
+                        raise Issue('Unexpected registry file length')
+                    out.write(data)
+                    show(i,out.tell())
+                offset=out.tell()
+                if offset!=end+1:
+                    raise Issue('Incomplete transfer')
     if not correct(partial,size,sha):
         if partial.stat().st_size>=size:
             partial.unlink()

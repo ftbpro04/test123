@@ -1,4 +1,4 @@
-name: Forge Neo Anima v3.2
+name: Forge Neo Anima v3.2.1
 on:
   push:
     branches: [forge-neo-anima-v3]
@@ -10,12 +10,12 @@ permissions:
 concurrency:
   group: forge-neo-v3
   cancel-in-progress: true
+env:
+  IMAGE: ghcr.io/ftbpro04/vast-forge-neo:anima-v3.2.1-amd64
 jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    env:
-      IMAGE: ghcr.io/ftbpro04/vast-forge-neo:anima-v3.2-amd64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,10 +27,18 @@ jobs:
         run: NEO_PERSIST_ROOT="$RUNNER_TEMP/metadata-check" timeout 90 python3 -u forge-neo/check_sources.py
       - name: Make space for CUDA
         run: |
+          if [ "$(df -BG --output=avail / | tail -1 | tr -dc '0-9')" -ge 34 ]; then exit 0; fi
           for dir in /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; do
             sudo rm -rf "$dir" &
           done
           wait
+      - name: Measure and re-pull the previous image on this clean runner
+        continue-on-error: true
+        run: |
+          previous="ghcr.io/ftbpro04/vast-forge-neo:anima-v3.2-amd64"
+          docker manifest inspect "$previous" > previous.json
+          jq -r '.layers[] | "Previous layer  \(.digest)  \(.size) bytes"' previous.json
+          timeout 120 docker pull --platform linux/amd64 "$previous"
       - name: Build launcher
         run: |
           docker build --provenance=false --platform linux/amd64 --label org.opencontainers.image.revision="$GITHUB_SHA" --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE" forge-neo
@@ -48,7 +56,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish only the v3.2 launcher and verify anonymously
+      - name: Publish only the v3.2.1 launcher and verify anonymously
         if: "!contains(github.event.head_commit.message, '[test only]')"
         run: |
           docker push --platform linux/amd64 "$IMAGE"
@@ -58,11 +66,20 @@ jobs:
             docker manifest inspect "$IMAGE" > manifest.json && break
           done
           jq -e '.schemaVersion==2 and (.layers | length > 0)' manifest.json
-          jq '{mediaType, compressed_bytes: ([.layers[].size]|add), config}' manifest.json
-          built=$(docker image inspect "$IMAGE" --format '{{.Id}}')
-          docker image rm "$IMAGE"
+          jq '{mediaType, compressed_bytes: ([.layers[].size]|add), max_layer: ([.layers[].size]|max), config}' manifest.json
+          jq -r '.layers[] | "Launcher layer  \(.digest)  \(.size) bytes"' manifest.json
+          jq -e 'all(.layers[]; (.size < 80000000) and (.digest | startswith("sha256:ff616a6a7e7c") | not))' manifest.json
+  clean-pull:
+    needs: release
+    if: "!contains(github.event.head_commit.message, '[test only]')"
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Pull anonymously on an independent host and run the offline test
+        run: |
+          export DOCKER_CONFIG=$(mktemp -d)
           docker pull --platform linux/amd64 "$IMAGE"
-          test "$(docker image inspect "$IMAGE" --format '{{.Id}}')" = "$built"
           docker run -d --network none --name public-test -e PUBLIC_IPADDR=192.0.2.1 -e VAST_TCP_PORT_18080=43210 "$IMAGE"
           trap 'docker rm -f public-test' EXIT
           docker exec public-test python3 /opt/template/smoke.py
