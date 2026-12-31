@@ -1,0 +1,59 @@
+name: Pack Anima v3.2 runtime
+on:
+  workflow_dispatch:
+  push:
+    branches: [forge-neo-anima-v3]
+    paths: ['.github/workflows/pack-neo-runtime.yml']
+permissions:
+  contents: read
+  packages: write
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BASE: ghcr.io/ftbpro04/vast-forge-neo@sha256:4314881bb6908d0f7a9cc94b69216111be378adecf553650cdc8fd5c5ee45269
+      PACKAGE: ghcr.io/ftbpro04/vast-forge-neo:anima-v3.2-runtime
+    steps:
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965
+      - name: Get pinned public runtime
+        run: |
+          for dir in /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; do
+            sudo rm -rf "$dir" &
+          done
+          sleep 5
+          docker pull "$BASE"
+          wait
+          docker run --rm --entrypoint bash "$BASE" -ec '
+            cat /etc/os-release | head -3
+            cat /opt/venv/pyvenv.cfg
+            ls -l /opt/venv/bin/python*
+            du -sh /opt/forge-neo /opt/venv /usr/local/lib/python3.12 /usr/local/bin
+            ls -la /usr/local/lib | head -30
+            python -c "import torch; print(torch.__version__,torch.version.cuda)"
+            python -m pip show jupyterlab | head -3
+            echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
+          '
+      - name: Compress the application and Python dependencies without the CUDA development kit
+        run: |
+          set -eo pipefail
+          mkdir payload
+          docker run --rm --entrypoint tar "$BASE" -C / --exclude='*/__pycache__' --exclude='*.pyc' -cf - \
+              opt/venv opt/forge-neo opt/template/seed opt/constraints.txt usr/local/lib/python3.12 usr/local/bin \
+            | zstd -T3 -3 -q | split -b 128M -d -a 4 - payload/runtime-
+          cd payload
+          sha256sum runtime-* > ../checksums
+          du -sh .
+          cat runtime-* | zstd -tq
+      - name: Publish verified runtime chunks to the same GHCR package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          cd payload
+          oras push --concurrency 4 --export-manifest ../manifest.json --artifact-type application/vnd.neo.anima.runtime.v1 "$PACKAGE" runtime-*
+          oras logout ghcr.io
+          oras manifest fetch "$PACKAGE" --output ../remote.json
+          cmp ../manifest.json ../remote.json
+          sha256sum ../manifest.json
+          jq -r '.layers[]|[.annotations["org.opencontainers.image.title"],.size,.digest]|@tsv' ../manifest.json
