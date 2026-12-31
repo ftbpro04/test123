@@ -21,10 +21,11 @@ WEBUI_PORT = int(os.getenv("WEBUI_PORT", "7860"))
 JUPYTER_PORT = int(os.getenv("JUPYTER_PORT", "8888"))
 DASHBOARD_PORT = int(os.getenv("DASHBOARD_PORT", "18080"))
 PROFILE = "Anima Turbo"
-BASE_IMAGE = os.getenv("NEO_BASE_IMAGE", "ghcr.io/ftbpro04/vast-forge-neo:anima-v3.1-amd64")
+BASE_IMAGE = os.getenv("NEO_BASE_IMAGE", "ghcr.io/ftbpro04/vast-forge-neo:anima-v3.2-amd64")
 
 
 LOG_FILES = {
+    "runtime": LOG_DIR / "neo-runtime.log",
     "models": LOG_DIR / "neo-model-download.log",
     "container": LOG_DIR / "neo-container.log",
     "jupyter": LOG_DIR / "jupyter.log",
@@ -52,7 +53,7 @@ HTML = r'''<!doctype html>
   <div class="grid">
     <section class="card launch">
       <div class="title">Launch apps</div>
-      <div class="muted">Both apps open here when ready.</div><div class="muted" id="startup" style="margin-top:8px">Checking Forge…</div>
+      <div class="muted" id="runtimeState">Checking Forge runtime…</div><div class="muted" id="startup" style="margin-top:8px">Checking Forge…</div>
       <div class="btns">
         <a id="comfyBtn" class="btn disabled" href="#" target="_blank" rel="noopener">Open Forge Neo</a>
         <a id="jupyterBtn" class="btn secondary disabled" href="#" target="_blank" rel="noopener">Open JupyterLab</a>
@@ -126,7 +127,7 @@ function renderModels(m){
     list.appendChild(el);
   }
 }
-async function status(){
+async function refreshStatus(){
   try{
     const r=await fetch('/_neo/api/status',{cache:'no-store'}); const s=await r.json();
     $('profile').textContent=s.profile||'—';
@@ -142,9 +143,10 @@ async function status(){
       $(id).href=ready?link:'#'; $(id).classList.toggle('disabled',!ready);
     }
     $('startup').textContent=s.startup;
+    $('runtimeState').textContent=s.runtime_step;
     renderModels(s.models);
     const allGood=s.services.comfy && s.services.jupyter && s.models.complete;
-    $('overallDot').className='dot '+(allGood?'ok':''); $('overallText').textContent=s.models.models.some(x=>x.status==='error')?(s.services.comfy?'Running · model download errors':'Model download errors'):allGood?'Ready':'Starting / downloading';
+    $('overallDot').className='dot '+(allGood?'ok':''); $('overallText').textContent=s.startup.includes('Retry downloads')?'Setup paused':s.models.models.some(x=>x.status==='error')?(s.services.comfy?'Running · model download errors':'Model download errors'):allGood?'Ready':'Starting / downloading';
   }catch(e){$('overallDot').className='dot bad';$('overallText').textContent='Dashboard API error'}
 }
 async function logs(){
@@ -168,7 +170,7 @@ for(const cmd of ['retry','restart']) $(cmd).onclick=async()=>{
  const res=await fetch('/_neo/'+cmd,{method:'POST',headers:{'X-Neo':'1'}});
  $('copyStatus').textContent=res.ok?'Request queued':'Request failed';
 };
-status();logs();setInterval(status,1500);setInterval(logs,1500);
+refreshStatus();logs();setInterval(refreshStatus,1500);setInterval(logs,1500);
 </script>
 </body></html>'''
 
@@ -339,7 +341,8 @@ class Handler(BaseHTTPRequestHandler):
                 "base_image": BASE_IMAGE,
                 "instance": BASE_IMAGE,
                 "gpu": gpu_info(),
-                "runtime": runtime_info(),
+                "runtime": runtime_info() if Path("/opt/neo-runtime-ready").exists() else {},
+                "runtime_step": tail(LOG_DIR / "runtime.txt",1) or "Starting Forge runtime setup",
                 "disk": disk_info(),
                 "services": {
                     "comfy": port_open(WEBUI_PORT),

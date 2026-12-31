@@ -1,8 +1,8 @@
-name: Forge Neo Anima v3
+name: Forge Neo Anima v3.2
 on:
   push:
     branches: [forge-neo-anima-v3]
-    paths: ['forge-neo/**']
+    paths: ['forge-neo/**','!forge-neo/*.md','!forge-neo/Install-Vast.*','!forge-neo/vast-template.json']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      IMAGE: ghcr.io/ftbpro04/vast-forge-neo:anima-v3.1-amd64
+      IMAGE: ghcr.io/ftbpro04/vast-forge-neo:anima-v3.2-amd64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,27 +31,38 @@ jobs:
             sudo rm -rf "$dir" &
           done
           wait
+      - name: Build launcher
+        run: |
+          docker build --provenance=false --platform linux/amd64 --label org.opencontainers.image.revision="$GITHUB_SHA" --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE" forge-neo
+          docker inspect --format '{{.Architecture}} {{.Os}} {{.Size}} {{json .Config.Entrypoint}}' "$IMAGE"
+          df -h /
+      - name: Exercise production entrypoint without external downloads
+        run: |
+          docker run -d --network none --name production -e PUBLIC_IPADDR=192.0.2.1 -e VAST_TCP_PORT_18080=43210 "$IMAGE"
+          trap 'docker rm -f production' EXIT
+          docker exec production python3 /opt/template/smoke.py
+      - name: Download verified runtime, boot on CPU and restart on a separate volume
+        run: bash forge-neo/test_release.sh
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build v3
-        run: docker build --provenance=false --label org.opencontainers.image.revision="$GITHUB_SHA" -t "$IMAGE" forge-neo
-      - name: Boot Forge, dashboard and Jupyter on CPU
-        run: docker run --rm --tmpfs /workspace:rw,size=1g --entrypoint python "$IMAGE" /opt/template/smoke.py
-      - name: Publish storage fix and verify anonymous access before updating v3
+      - name: Publish only the v3.2 launcher and verify anonymously
         if: "!contains(github.event.head_commit.message, '[test only]')"
         run: |
-          config=$(mktemp -d)
-          for tag in anima-v3.1-amd64 anima-v3-amd64 anima-v3; do
-            ref="ghcr.io/ftbpro04/vast-forge-neo:$tag"
-            if [ "$ref" != "$IMAGE" ]; then docker tag "$IMAGE" "$ref"; fi
-            docker push --platform linux/amd64 "$ref"
-            for delay in 0 5 15; do
-              sleep "$delay"
-              DOCKER_CONFIG="$config" docker manifest inspect "$ref" > "/tmp/$tag.json" && break
-            done
-            jq -e '.schemaVersion==2 and (.layers | length > 0)' "/tmp/$tag.json"
-            cmp /tmp/anima-v3.1-amd64.json "/tmp/$tag.json"
+          docker push --platform linux/amd64 "$IMAGE"
+          export DOCKER_CONFIG=$(mktemp -d)
+          for delay in 0 5 15; do
+            sleep "$delay"
+            docker manifest inspect "$IMAGE" > manifest.json && break
           done
+          jq -e '.schemaVersion==2 and (.layers | length > 0)' manifest.json
+          jq '{mediaType, compressed_bytes: ([.layers[].size]|add), config}' manifest.json
+          built=$(docker image inspect "$IMAGE" --format '{{.Id}}')
+          docker image rm "$IMAGE"
+          docker pull --platform linux/amd64 "$IMAGE"
+          test "$(docker image inspect "$IMAGE" --format '{{.Id}}')" = "$built"
+          docker run -d --network none --name public-test -e PUBLIC_IPADDR=192.0.2.1 -e VAST_TCP_PORT_18080=43210 "$IMAGE"
+          trap 'docker rm -f public-test' EXIT
+          docker exec public-test python3 /opt/template/smoke.py

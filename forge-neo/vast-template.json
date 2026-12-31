@@ -1,13 +1,13 @@
 {
-  "name": "Forge Neo — Anima + Jupyter v3",
+  "name": "Forge Neo — Anima + Jupyter v3.2",
   "image": "ghcr.io/ftbpro04/vast-forge-neo",
-  "tag": "anima-v3.1-amd64",
+  "tag": "anima-v3.2-amd64",
   "env": "-p 18080:18080",
   "private": true,
   "runtype": "args",
   "use_ssh": false,
-  "extra_filters": {"cuda_max_good": {"gte": 13.0}, "gpu_ram": {"gte": 16000}, "num_gpus": {"eq": 1}},
+  "extra_filters": {"verified": {"eq": true}, "direct_port_count": {"gte": 1}, "cuda_max_good": {"gte": 13.0}, "gpu_ram": {"gte": 16000}, "num_gpus": {"eq": 1}},
   "recommended_disk_space": 80,
-  "desc": "Forge Neo, JupyterLab, five extensions and nine startup downloads. Use the private HTTPS link in the instance logs.",
+  "desc": "JupyterLab starts first. Forge Neo, five extensions and nine models download in the background. Use the private HTTPS link in the instance logs.",
   "readme": "Set CIVITAI_API_KEY privately at launch. Use Docker ENTRYPOINT. The private dashboard link appears in the instance logs. Never share it. Verify the certificate fingerprint in the same logs. Keep /workspace to reuse your models, outputs and wildcards."
 }

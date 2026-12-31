@@ -113,6 +113,10 @@ def launch(name, cmd, log, cwd=HERE):
     if name not in ('models','dashboard'):
         for key in ('CIVITAI_TOKEN','CIVITAI_API_KEY','HF_TOKEN','CONTAINER_API_KEY','DASHBOARD_PASSWORD'):
             env.pop(key,None)
+    if name in ('forge','lab'):
+        env['PATH']='/opt/venv/bin:'+env['PATH']
+    if name=='forge':
+        env['VIRTUAL_ENV']='/opt/venv'
     with path.open('a') as out:
         print(time.ctime(),name,'starting',file=out,flush=True)
         proc = sp.Popen(cmd,cwd=cwd,env=env,stdin=sp.DEVNULL,stdout=out,stderr=sp.STDOUT)
@@ -149,10 +153,11 @@ def core_ready(rows):
 
 
 def main():
+    print('Anima v3.2 · starting dashboard and JupyterLab',flush=True)
     os.umask(0o077)
     for d in (ROOT,LOG):
         d.mkdir(parents=True, exist_ok=True)
-    for f in ('retry.request','restart.request','neo-model-status.json','neo-model-download.pid'):
+    for f in ('runtime.txt','retry.request','restart.request','neo-model-status.json','neo-model-download.pid'):
         (LOG/f).unlink(missing_ok=True)
     token = secrets.token_urlsafe(32)
     gateway(token)
@@ -164,12 +169,15 @@ def main():
     basic = {
         'gateway':(['nginx','-c',str(RUN/'nginx.conf'),'-g','daemon off;'],'gateway.log'),
         'dashboard':([PY,'-u','dashboard.py'],'neo-dashboard.log'),
-        'lab':([PY,'-m','jupyterlab','--config='+str(RUN/'lab.json')],'jupyter.log')}
+        'lab':(['/opt/lab/bin/python','-m','jupyterlab','--config='+str(RUN/'lab.json')],'jupyter.log')}
     for k,args in basic.items():
         launch(k,*args)
     ready = False
-    retry = False
-    note('Preparing persistent storage')
+    retry = not TEST
+    def setup():
+        note('Preparing Forge. JupyterLab can be used during setup.')
+        launch('runtime',[PY,'-u','runtime.py'],'neo-runtime.log')
+    setup()
     started = time.monotonic()
     attempts = 0
     after = started
@@ -182,27 +190,11 @@ def main():
                 print(k,'exited. Retrying. See',args[1], flush=True)
                 launch(k,*args)
                 next_check[k]=now+10
-        if not ready:
-            if 'storage' in next_check and not any((LOG/f).exists() for f in ('restart.request','retry.request')):
-                time.sleep(1)
-                continue
-            for f in ('restart.request','retry.request'):
-                (LOG/f).unlink(missing_ok=True)
-            try:
-                storage()
-            except (OSError,RuntimeError) as exc:
-                if TEST:
-                    raise
-                note(f'Storage setup failed: {exc}. Check the volume in Jupyter, then click Retry downloads.')
-                next_check['storage'] = now
-                continue
-            ready = True
-            retry = not TEST
-            started = now
-            note('Preparing the Anima checkpoint, encoder and VAE')
         if (LOG/'retry.request').exists():
             (LOG/'retry.request').unlink()
-            retry = True
+            retry = not TEST
+            if not ready and 'runtime' not in services:
+                setup()
         if retry and 'models' not in services:
             launch('models',[PY,'-u','download_models.py'],'neo-model-download.log')
             retry = False
@@ -210,6 +202,24 @@ def main():
             code = services.pop('models').returncode
             (LOG/'neo-model-download.pid').unlink(missing_ok=True)
             print('Model pass finished, exit',code,flush=True)
+        if not ready:
+            if 'runtime' not in services or services['runtime'].poll() is None:
+                time.sleep(1)
+                continue
+            if services.pop('runtime').returncode:
+                note('Forge setup paused. Check the runtime message and click Retry downloads.')
+                continue
+            try:
+                storage()
+                kernel=Path('/opt/lab/share/jupyter/kernels/forge/kernel.json')
+                kernel.parent.mkdir(exist_ok=True,parents=True)
+                save(kernel,{'argv':['/opt/venv/bin/python','-m','ipykernel_launcher','-f','{connection_file}'],
+                             'display_name':'Forge Neo (GPU)','language':'python'})
+            except (OSError,RuntimeError) as exc:
+                note(f'Storage setup failed: {exc}. Check the volume in Jupyter, then click Retry downloads.')
+                continue
+            ready = True
+            note('Preparing the Anima checkpoint, encoder and VAE')
         rows = read(LOG/'neo-model-status.json').get('models',[])
         if (LOG/'restart.request').exists():
             (LOG/'restart.request').unlink()
@@ -236,7 +246,7 @@ def main():
                 note(f'Forge exited ({proc.returncode}). '+('Retrying…' if attempts<4 else 'Check logs and click Restart Forge.'))
         elif attempts<4 and now>=after and (core_ready(rows) or 'models' not in services or now-started>180):
             configure(rows, clean=attempts==2)
-            cmd=[PY,'-u','launch.py','--server-name','127.0.0.1','--port','7860',
+            cmd=['/opt/venv/bin/python','-u','launch.py','--server-name','127.0.0.1','--port','7860',
                  '--skip-prepare-environment','--skip-install','--ui-settings-file',str(ROOT/'config.json'),
                  '--ui-config-file',str(ROOT/'ui-config.json')]
             if TEST:

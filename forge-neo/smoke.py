@@ -1,66 +1,53 @@
-"""CI starts the same subprocesses as production with CPU and no user weights."""
-import os
+"""Offline check inside a freshly launched production container without network."""
+import http.client
+import json
+import ssl
 import time
-import subprocess
-import sys
 from pathlib import Path
-import requests
-import urllib3
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-base='https://127.0.0.1:18080'
-run=Path('/tmp/neo-v3')
-log=Path('/workspace/logs')
-assert Path('/workspace').stat().st_dev != Path('/opt/forge-neo').stat().st_dev
-print('Testing separate workspace filesystem', flush=True)
-proc=subprocess.Popen([sys.executable,'-u','/opt/template/start.py'],env=dict(os.environ,NEO_CPU_SMOKE='1'))
-client=requests.Session()
-client.verify=False
-try:
-    for i in range(160):
-        time.sleep(2)
-        assert proc.poll() is None,'Supervisor exited'
-        if not (run/'link').exists():
-            continue
+from urllib.parse import urlsplit
+
+
+def check():
+    path=Path('/tmp/neo-v3/link')
+    if not path.is_file():
+        return False
+    url=path.read_text()
+    assert url.startswith('https://192.0.2.1:43210/open/'), 'Vast port mapping ignored'
+    def get(uri,cookie=''):
+        c=http.client.HTTPSConnection('127.0.0.1',18080,timeout=4,context=ssl._create_unverified_context())
         try:
-            if not client.cookies:
-                for path in ['/','/jupyter/api/status','/_neo/api/status']:
-                    assert client.get(base+path,timeout=4).status_code==403
-                assert client.get((run/'link').read_text(),timeout=5).status_code==200
-            s=client.get(base+'/_neo/api/status',timeout=6).json()
-            if i%10==0:
-                print(s['startup'],s['services'],flush=True)
-            if s['services']['jupyter'] and s['services']['comfy']:
-                j=client.get(base+'/jupyter/api/status',timeout=10)
-                f=client.get(base+'/',timeout=15)
-                if f.status_code==200 and j.status_code==200 and 'kernels' in j.json() and 'gradio' in f.text.lower():
-                    time.sleep(6)
-                    assert client.get(base+'/config',timeout=15).json()['components']
-                    assert 'recovery mode' not in s['startup']
-                    output=(log/'neo-container.log').read_text(errors='replace')
-                    assert 'Failed reading extension data' not in output
-                    assert 'Error calling: /opt/forge-neo/extensions/' not in output
-                    assert '*** Error loading script:' not in output
-                    assert 'ad_checkpoint' in client.get(base+'/config',timeout=12).text
-                    for name in ('POSES','INTERCHANGE','EXTRA'):
-                        assert Path('/opt/forge-neo/extensions/sd-dynamic-prompts/wildcards',name+'.txt').read_bytes()==b''
-                    for rel in ('models','outputs','output','extensions/sd-dynamic-prompts/wildcards'):
-                        path=Path('/opt/forge-neo')/rel
-                        assert path.is_symlink() and path.resolve().is_relative_to('/workspace/neo-data'), path
-                    print('Separate storage links and blank wildcards passed')
-                    print('HTTPS access control, Forge UI and Jupyter API passed')
-                    break
-                print(f.status_code,j.status_code,flush=True)
-        except (requests.RequestException,ValueError):
-            continue
-        if (log/'neo-container.log').exists() and (log/'neo-container.log').read_text().count('forge starting')>=2:
-            raise RuntimeError('Forge failed its first launch')
-    else:
-        raise RuntimeError('Startup timeout')
-finally:
-    proc.terminate()
-    proc.wait(timeout=45)
-    for filename in ['neo-container.log','neo-dashboard.log','jupyter.log','gateway.log']:
-        p=log/filename
-        if p.exists():
-            print(filename)
-            print('\n'.join(line for line in p.read_text(errors='replace').splitlines() if 'token' not in line.lower() and '/open/' not in line)[-19000:])
+            c.request('GET',uri,headers={'Cookie':cookie})
+            r=c.getresponse()
+            return r.status, r.read(), r.getheader('Set-Cookie','').split(';')[0]
+        finally:
+            c.close()
+    code,_,cookie=get(urlsplit(url).path)
+    assert code==302 and cookie
+    code,data,_=get('/_neo/api/status',cookie)
+    if code!=200:
+        return False
+    state=json.loads(data)
+    if not state['services']['jupyter'] or not state.get('runtime_step'):
+        return False
+    if get('/jupyter/api/status',cookie)[0]!=200:
+        return False
+    # Check the downloader's actual output rather than the dashboard's fallback rows.
+    status=Path('/workspace/logs/neo-model-status.json')
+    if not status.is_file():
+        return False
+    rows=json.loads(status.read_text())['models']
+    assert len(rows)==9 and any(row['status']!='queued' for row in rows)
+    assert not Path('/opt/neo-runtime-ready').exists()
+    return True
+
+
+for attempt in range(50):
+    try:
+        if check():
+            print('Offline dashboard and Jupyter ready before any runtime files. Nine download tasks registered.')
+            break
+    except (OSError,http.client.HTTPException,json.JSONDecodeError):
+        pass
+    time.sleep(1)
+else:
+    raise SystemExit('The offline launcher did not initialize in time')
